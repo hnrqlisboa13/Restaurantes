@@ -25,6 +25,11 @@ form,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .grow{flex:1 1 180px}
 section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
 section input,section select{background:var(--bg)}
+.meal-options{display:flex;flex-direction:column;gap:8px;width:100%}
+.meal-options label{display:flex;flex-direction:column;gap:4px;flex:1 1 180px}
+.meal-options .row{width:100%}
+.location-note,.location-status{font-size:13px}
+.location-status{color:var(--accent)}
 .head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
 .photo-picker{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--surface);cursor:pointer}
 .photo-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
@@ -128,14 +133,116 @@ function apagarBtn(chave,rotulo,acao){
     if(certo){confirmar=null;acao()}else{confirmar=chave;render()}}});
 }
 
+function regexSeguro(texto){return texto.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
+
+async function buscarLojas(nome,latitude,longitude){
+  const termo=regexSeguro(nome);
+  const query=`[out:json][timeout:25];(nwr(around:50000,${latitude},${longitude})["name"~"${termo}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court)$"];nwr(around:50000,${latitude},${longitude})["brand"~"${termo}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court)$"];);out center tags;`;
+  const resposta=await fetch('https://overpass-api.de/api/interpreter',{
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+    body:'data='+encodeURIComponent(query)
+  });
+  if(!resposta.ok)throw new Error('O serviço de mapas respondeu com erro. Tente novamente mais tarde.');
+  const dados=await resposta.json();
+  const encontrados=dados.elements.map(elemento=>{
+    const tags=elemento.tags||{},lat=elemento.lat??elemento.center?.lat,lon=elemento.lon??elemento.center?.lon;
+    if(!tags.name||typeof lat!=='number'||typeof lon!=='number')return null;
+    const rua=[tags['addr:street'],tags['addr:housenumber']].filter(Boolean).join(', ');
+    const bairro=tags['addr:suburb']||tags['addr:city']||'';
+    const endereco=[rua,bairro].filter(Boolean).join(' — ');
+    const distancia=distanciaKm(latitude,longitude,lat,lon);
+    return {nome:tags.name,endereco,lat,lon,distancia,id:elemento.type+'/'+elemento.id};
+  }).filter(Boolean).sort((a,b)=>a.distancia-b.distancia);
+  const unicos=[];
+  for(const loja of encontrados){
+    if(!unicos.some(outra=>norm(outra.nome)===norm(loja.nome)&&distanciaKm(loja.lat,loja.lon,outra.lat,outra.lon)<.05))unicos.push(loja);
+  }
+  return unicos;
+}
+
+function distanciaKm(lat1,lon1,lat2,lon2){
+  const rad=graus=>graus*Math.PI/180;
+  const a=Math.sin(rad(lat2-lat1)/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(rad(lon2-lon1)/2)**2;
+  return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+
 function card(rid){
   if(cards.has(rid))return cards.get(rid);
   const titulo=el('h2'),foto=el('img',{className:'restaurant-photo'}),conta=el('span',{className:'muted'}),ul=el('ul'),rodape=el('div');
   const nome=el('input',{className:'grow',id:'n-'+rid,placeholder:'Ex.: Combo Big Mac',maxLength:120,required:true});
   nome.setAttribute('aria-label','Prato ou lanche');
-  const form=el('form',{onsubmit:async ev=>{ev.preventDefault();const n=nome.value.trim();if(!n)return;
-    if(await salvar(novoId(),{tipo:'item',rest:rid,nome:n,comi:true,data:hoje(),nota:0,criado:Date.now()}))nome.value=''}},
-    nome,el('button',{className:'main',textContent:'Anotar'}));
+  const atendimento=el('select',{required:true},el('option',{value:'',textContent:'Como foi?',disabled:true,selected:true}),el('option',{value:'delivery',textContent:'Delivery'}),el('option',{value:'presencial',textContent:'Fui ao restaurante'}));
+  atendimento.setAttribute('aria-label','Como foi?');
+  const aplicativo=el('select',{},
+    el('option',{value:'',textContent:'Selecione o aplicativo',disabled:true,selected:true}),
+    ...['iFood','Rappi','99Food','Outro'].map(app=>el('option',{value:app,textContent:app})));
+  aplicativo.setAttribute('aria-label','Aplicativo de delivery');
+  const outroApp=el('input',{type:'text',placeholder:'Nome do aplicativo',maxLength:60});
+  outroApp.setAttribute('aria-label','Nome do aplicativo de delivery');
+  const campoOutro=el('label',{},el('span',{textContent:'Qual aplicativo?'}),outroApp);
+  campoOutro.hidden=true;
+  const campoApp=el('label',{},el('span',{textContent:'Aplicativo de delivery'}),aplicativo);
+  const atualizarAplicativo=()=>{
+    campoApp.hidden=atendimento.value!=='delivery';
+    campoOutro.hidden=atendimento.value!=='delivery'||aplicativo.value!=='Outro';
+    aplicativo.required=atendimento.value==='delivery';
+    outroApp.required=atendimento.value==='delivery'&&aplicativo.value==='Outro';
+  };
+  aplicativo.onchange=atualizarAplicativo;
+  const buscar=el('button',{type:'button',textContent:'Buscar lojas próximas'});
+  const loja=el('select',{},el('option',{value:'',textContent:'Busque lojas para selecionar',disabled:true,selected:true}));
+  loja.setAttribute('aria-label','Loja física');
+  const statusLoja=el('p',{className:'location-status',role:'status',hidden:true});
+  const locaisEncontrados=[];
+  const campoPresencial=el('div',{className:'meal-options'});
+  campoPresencial.append(el('div',{className:'row'},buscar),loja,statusLoja,
+    el('p',{className:'muted location-note',textContent:'A busca usa sua localização (se permitir) e dados do OpenStreetMap num raio de até 50 km. A lista pode não incluir todas as lojas.'}));
+  campoApp.hidden=true;campoPresencial.hidden=true;
+  atendimento.onchange=()=>{
+    campoPresencial.hidden=atendimento.value!=='presencial';
+    loja.required=atendimento.value==='presencial';
+    atualizarAplicativo();
+  };
+  buscar.onclick=()=>{
+    if(!navigator.geolocation){statusLoja.textContent='Este navegador não oferece localização. Confira as permissões e tente novamente.';statusLoja.hidden=false;return}
+    buscar.disabled=true;statusLoja.textContent='Buscando lojas próximas…';statusLoja.hidden=false;
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      try{
+        const restaurante=docs.get(rid);
+        if(!restaurante)throw new Error('Esse restaurante não está mais disponível.');
+        const resultados=await buscarLojas(restaurante.nome,pos.coords.latitude,pos.coords.longitude);
+        locaisEncontrados.splice(0,locaisEncontrados.length,...resultados);
+        loja.replaceChildren(el('option',{value:'',textContent:resultados.length?'Selecione a loja':'Nenhuma loja encontrada; tente novamente mais tarde',disabled:true,selected:true}),
+          ...resultados.map((local,index)=>el('option',{value:String(index),textContent:`${local.nome}${local.endereco?' — '+local.endereco:''} (${local.distancia.toFixed(1)} km)`})));
+        loja.value='';
+        statusLoja.textContent=resultados.length?`${resultados.length} loja(s) encontrada(s).`:'Nenhuma loja encontrada no OpenStreetMap neste raio.';
+      }catch(e){statusLoja.textContent=e.message}
+      finally{buscar.disabled=false}
+    },()=>{
+      statusLoja.textContent='Não foi possível acessar sua localização. Permita o acesso no navegador e tente novamente.';
+      buscar.disabled=false;
+    },{enableHighAccuracy:false,timeout:15000,maximumAge:300000});
+  };
+  const form=el('form',{onsubmit:async ev=>{
+    ev.preventDefault();const prato=nome.value.trim();
+      if(!prato||!atendimento.value)return;
+      if(atendimento.value==='delivery'&&(!aplicativo.value||(aplicativo.value==='Outro'&&!outroApp.value.trim())))return;
+    const selectedLocation=atendimento.value==='presencial'?locaisEncontrados[Number(loja.value)]:null;
+    if(atendimento.value==='presencial'&&!selectedLocation){statusLoja.textContent='Busque e selecione a loja física onde foi.';statusLoja.hidden=false;return}
+    const registro={
+      tipo:'item',rest:rid,nome:prato,comi:true,data:hoje(),nota:0,criado:Date.now(),
+      atendimento:atendimento.value,
+      ...(atendimento.value==='delivery'?{aplicativo:aplicativo.value==='Outro'?outroApp.value.trim():aplicativo.value}:{loja:{
+        nome:selectedLocation.nome,endereco:selectedLocation.endereco,
+        lat:selectedLocation.lat,lon:selectedLocation.lon,osmId:selectedLocation.id
+      }})
+    };
+    if(await salvar(novoId(),registro)){
+      nome.value='';atendimento.value='';aplicativo.value='';outroApp.value='';loja.value='';
+      atendimento.onchange();
+    }
+  }},nome,atendimento,el('div',{className:'meal-options'},campoApp,campoOutro,campoPresencial),el('button',{className:'main',textContent:'Anotar'}));
   const sec=el('section',{id:'painel-'+rid,role:'tabpanel'},el('div',{className:'head'},el('div',{className:'restaurant-heading'},foto,titulo),conta,rodape),form,ul);
   const c={sec,titulo,foto,conta,ul,rodape};cards.set(rid,c);return c;
 }
@@ -143,6 +250,8 @@ function card(rid){
 function linha(id,i){
   const info=el('div',{},el('b',{textContent:i.nome}));
   if(i.data)info.append(el('small',{textContent:i.data}));
+  if(i.atendimento==='delivery')info.append(el('small',{textContent:'Delivery · '+(i.aplicativo||'Aplicativo não informado')}));
+  else if(i.atendimento==='presencial'&&i.loja)info.append(el('small',{textContent:'Presencial · '+i.loja.nome+(i.loja.endereco?' — '+i.loja.endereco:'')}));
   const extra=el('span',{className:'row'});
   const nota=el('select',{onchange:()=>salvar(id,{...i,nota:+nota.value})},
     ...[0,1,2,3,4,5].map(n=>el('option',{value:n,textContent:n?'★'.repeat(n):'Dar nota'})));
