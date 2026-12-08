@@ -1,0 +1,164 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Diário de Comidas</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: cabeçalho com placar, cadastro de restaurante, um "cardápio" por restaurante */
+:root{--bg:#eef3f0;--surface:#fff;--fg:#17241e;--muted:#5a6b62;--line:#cfdbd4;--accent:#c8361d;--on:#fff;--ok:#1d7a4c;
+--disp:"Bricolage Grotesque",system-ui,sans-serif;--body:Inter,system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101814;--surface:#18231d;--fg:#e7efe9;--muted:#9bada2;--line:#2e3f35;--accent:#ff7258;--on:#1b0804;--ok:#63cf98;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101814;--surface:#18231d;--fg:#e7efe9;--muted:#9bada2;--line:#2e3f35;--accent:#ff7258;--on:#1b0804;--ok:#63cf98;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+main{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+h1,h2{font-family:var(--disp);margin:0;text-wrap:balance;overflow-wrap:anywhere}
+h1{font-size:34px;font-weight:800;line-height:1.1}h2{font-size:21px}
+p{margin:0}.muted{color:var(--muted)}
+input,select,button{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--surface);padding:9px 12px;min-width:0;max-width:100%}
+button{cursor:pointer;font-weight:600}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
+button.link{border:0;background:none;color:var(--muted);padding:4px 6px;font-size:13px;text-decoration:underline}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+form,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.grow{flex:1 1 180px}
+section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+section input,section select{background:var(--bg)}
+header .row{justify-content:space-between}
+.head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+progress{width:100%;height:6px;accent-color:var(--ok)}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+li input[type=checkbox]{width:20px;height:20px;margin-top:2px;accent-color:var(--ok);flex:none}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+li small{display:block;color:var(--muted)}
+li.done b{color:var(--ok)}li b{font-weight:600}
+li select{padding:3px 6px;font-size:13px}
+#msg{color:var(--accent);font-weight:600}
+</style>
+<main>
+<header>
+  <h1>Diário de Comidas</h1>
+  <p class="muted" id="placar">Carregando suas anotações…</p>
+</header>
+<p id="msg" role="status" hidden></p>
+<form id="novoRest">
+  <input class="grow" id="nomeRest" placeholder="Nome do restaurante ou lanchonete" aria-label="Nome do restaurante" maxlength="80" required>
+  <button class="main" id="btnRest" disabled>Cadastrar</button>
+</form>
+<div class="row">
+  <input class="grow" id="busca" type="search" placeholder="Buscar restaurante ou comida" aria-label="Buscar">
+  <select id="filtro" aria-label="Filtrar"><option value="todos">Tudo</option><option value="comi">Já comi</option><option value="quero">Falta provar</option></select>
+</div>
+<div id="lista" style="display:flex;flex-direction:column;gap:14px"></div>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+let docs=new Map(), col=null, pronto=false, confirmar=null;
+const cards=new Map();
+const aviso=t=>{$('msg').textContent=t;$('msg').hidden=!t};
+const novoId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const hoje=()=>new Date().toLocaleDateString('pt-BR');
+const norm=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+
+function guardarLocal(){try{localStorage.setItem('diario',JSON.stringify([...docs]))}catch(e){aviso('Este navegador não deixou salvar. As anotações somem ao fechar a página.')}}
+async function salvar(id,dado){
+  if(col){try{if(dado)await col.doc(id).set(dado);else await col.doc(id).delete();aviso('')}catch(e){aviso('Não foi possível salvar. Confira a internet e tente de novo.')}}
+  else{if(dado)docs.set(id,dado);else docs.delete(id);guardarLocal();render()}
+}
+
+function apagarBtn(chave,rotulo,acao){
+  const certo=confirmar===chave;
+  return el('button',{type:'button',className:'link',textContent:certo?'Confirmar exclusão':rotulo,onclick:()=>{
+    if(certo){confirmar=null;acao()}else{confirmar=chave;render()}}});
+}
+
+function card(rid){
+  if(cards.has(rid))return cards.get(rid);
+  const titulo=el('h2'),conta=el('span',{className:'muted'}),barra=el('progress'),ul=el('ul'),rodape=el('div');
+  const nome=el('input',{className:'grow',id:'n-'+rid,placeholder:'Ex.: Combo Big Mac',maxLength:120,required:true});
+  nome.setAttribute('aria-label','Prato ou lanche');
+  const status=el('select',{id:'s-'+rid},el('option',{value:'comi',textContent:'Já comi'}),el('option',{value:'quero',textContent:'Quero provar'}));
+  status.setAttribute('aria-label','Situação');
+  const form=el('form',{onsubmit:ev=>{ev.preventDefault();const n=nome.value.trim();if(!n)return;
+    const comi=status.value==='comi';nome.value='';
+    salvar(novoId(),{tipo:'item',rest:rid,nome:n,comi,data:comi?hoje():'',nota:0,criado:Date.now()})}},
+    nome,status,el('button',{className:'main',textContent:'Anotar'}));
+  const sec=el('section',{},el('div',{className:'head'},titulo,conta),barra,form,ul,rodape);
+  const c={sec,titulo,conta,barra,ul,rodape};cards.set(rid,c);return c;
+}
+
+function linha(id,i){
+  const check=el('input',{type:'checkbox',checked:i.comi,onchange:()=>salvar(id,{...i,comi:check.checked,data:check.checked?hoje():'',nota:check.checked?i.nota:0})});
+  check.setAttribute('aria-label','Já comi '+i.nome);
+  const info=el('div',{},el('b',{textContent:i.nome}),el('small',{textContent:i.comi?'Comi'+(i.data?', anotado em '+i.data:''):'Falta provar'}));
+  const extra=el('span',{className:'row'});
+  if(i.comi){
+    const nota=el('select',{onchange:()=>salvar(id,{...i,nota:+nota.value})},
+      ...[0,1,2,3,4,5].map(n=>el('option',{value:n,textContent:n?'★'.repeat(n):'Dar nota'})));
+    nota.value=i.nota||0;nota.setAttribute('aria-label','Nota para '+i.nome);extra.append(nota);
+  }
+  extra.append(apagarBtn(id,'Excluir',()=>salvar(id,null)));
+  info.append(extra);
+  return el('li',{className:i.comi?'done':''},check,info);
+}
+
+function render(){
+  if(!pronto)return;
+  const todos=[...docs];
+  const rests=todos.filter(([,d])=>d.tipo==='rest').sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
+  const itens=todos.filter(([,d])=>d.tipo==='item').sort((a,b)=>a[1].criado-b[1].criado);
+  const vivos=itens.filter(([,i])=>docs.has(i.rest));
+  const comidos=vivos.filter(([,i])=>i.comi).length;
+  $('placar').textContent=rests.length?`${comidos} ${comidos===1?'coisa provada':'coisas provadas'}, ${vivos.length-comidos} na fila, ${rests.length} ${rests.length===1?'restaurante':'restaurantes'}`:'Anote tudo o que já comeu e o que ainda quer provar.';
+  const q=norm($('busca').value.trim()),f=$('filtro').value,visiveis=[];
+  for(const [rid,r] of rests){
+    const meus=itens.filter(([,i])=>i.rest===rid);
+    const achouRest=norm(r.nome).includes(q);
+    const mostra=meus.filter(([,i])=>(f==='todos'||(f==='comi')===i.comi)&&(achouRest||norm(i.nome).includes(q)));
+    if(!mostra.length&&((q&&!achouRest)||f!=='todos'))continue;
+    const c=card(rid),n=meus.filter(([,i])=>i.comi).length;
+    c.titulo.textContent=r.nome;
+    c.conta.textContent=meus.length?`${n} de ${meus.length} provados`:'Nada anotado ainda';
+    c.barra.max=meus.length||1;c.barra.value=n;
+    c.ul.replaceChildren(...mostra.map(([id,i])=>linha(id,i)));
+    c.rodape.replaceChildren(apagarBtn(rid,'Excluir restaurante',async()=>{for(const [id] of meus)await salvar(id,null);await salvar(rid,null)}));
+    visiveis.push(c.sec);
+  }
+  if(!visiveis.length)visiveis.push(el('p',{className:'muted',textContent:rests.length?'Nada encontrado com essa busca ou filtro.':'Comece cadastrando um restaurante, por exemplo McDonald\'s. Depois anote nele o que você já comeu, como o combo do Big Mac.'}));
+  const alvo=$('lista'),foco=document.activeElement;
+  // mantém os cartões no lugar para não perder o que está sendo digitado
+  [...alvo.children].forEach(n=>{if(!visiveis.includes(n))n.remove()});
+  visiveis.forEach((n,k)=>{if(alvo.children[k]!==n)alvo.insertBefore(n,alvo.children[k]||null)});
+  if(foco&&foco.isConnected&&foco!==document.activeElement)foco.focus();
+}
+
+$('novoRest').onsubmit=ev=>{ev.preventDefault();const n=$('nomeRest').value.trim();if(!n||!pronto)return;
+  if([...docs.values()].some(d=>d.tipo==='rest'&&norm(d.nome)===norm(n))){aviso('Esse restaurante já está cadastrado.');return}
+  aviso('');$('nomeRest').value='';$('busca').value='';$('filtro').value='todos';
+  salvar(novoId(),{tipo:'rest',nome:n,criado:Date.now()})};
+$('busca').oninput=render;$('filtro').onchange=render;
+
+function liberar(){pronto=true;$('btnRest').disabled=false;render()}
+function modoLocal(){
+  try{docs=new Map(JSON.parse(localStorage.getItem('diario'))||[])}catch(e){}
+  aviso('As anotações estão sendo salvas só neste navegador.');liberar();
+}
+(async()=>{
+  try{
+    const db=window.claude&&await window.claude.use('db');
+    const user=db&&await window.claude.use('user');
+    const uid=user&&await user.id();
+    if(!uid)return modoLocal();
+    col=db.collection('data/users/'+uid);
+    const espera=setTimeout(()=>aviso('Está demorando para carregar. Confira sua internet.'),10000);
+    col.onSnapshot(s=>{clearTimeout(espera);docs=new Map(s.docs.map(d=>[d.id,d.data()]));aviso('');liberar()},
+      ()=>{clearTimeout(espera);aviso('Não foi possível carregar suas anotações. Abra a página novamente.')});
+  }catch(e){col=null;modoLocal()}
+})();
+})();
+</script>
+
+</body></html>
