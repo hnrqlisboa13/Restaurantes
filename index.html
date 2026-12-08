@@ -28,8 +28,9 @@ section input,section select{background:var(--bg)}
 .meal-options{display:flex;flex-direction:column;gap:8px;width:100%}
 .meal-options label{display:flex;flex-direction:column;gap:4px;flex:1 1 180px}
 .meal-options .row{width:100%}
-.location-note,.location-status{font-size:13px}
-.location-status{color:var(--accent)}
+.locations{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.location-entry{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.location-entry span{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
 .head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
 .photo-picker{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--surface);cursor:pointer}
 .photo-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
@@ -80,7 +81,7 @@ const registros=collection(db,'sharedRecords');
 (()=>{
 const $=id=>document.getElementById(id);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
-let docs=new Map(), pronto=false, confirmar=null, restauranteAtivo=null, locais=new Map(), primeiraSincronizacao=true;
+let docs=new Map(), pronto=false, confirmar=null, restauranteAtivo=null, locais=new Map();
 const cards=new Map();
 const aviso=t=>{$('msg').textContent=t;$('msg').hidden=!t};
 const novoId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -133,43 +134,23 @@ function apagarBtn(chave,rotulo,acao){
     if(certo){confirmar=null;acao()}else{confirmar=chave;render()}}});
 }
 
-function regexSeguro(texto){return texto.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
-
-async function buscarLojas(nome,latitude,longitude){
-  const termo=regexSeguro(nome);
-  const query=`[out:json][timeout:25];(nwr(around:50000,${latitude},${longitude})["name"~"${termo}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court)$"];nwr(around:50000,${latitude},${longitude})["brand"~"${termo}",i]["amenity"~"^(restaurant|fast_food|cafe|food_court)$"];);out center tags;`;
-  const resposta=await fetch('https://overpass-api.de/api/interpreter',{
-    method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
-    body:'data='+encodeURIComponent(query)
-  });
-  if(!resposta.ok)throw new Error('O serviço de mapas respondeu com erro. Tente novamente mais tarde.');
-  const dados=await resposta.json();
-  const encontrados=dados.elements.map(elemento=>{
-    const tags=elemento.tags||{},lat=elemento.lat??elemento.center?.lat,lon=elemento.lon??elemento.center?.lon;
-    if(!tags.name||typeof lat!=='number'||typeof lon!=='number')return null;
-    const rua=[tags['addr:street'],tags['addr:housenumber']].filter(Boolean).join(', ');
-    const bairro=tags['addr:suburb']||tags['addr:city']||'';
-    const endereco=[rua,bairro].filter(Boolean).join(' — ');
-    const distancia=distanciaKm(latitude,longitude,lat,lon);
-    return {nome:tags.name,endereco,lat,lon,distancia,id:elemento.type+'/'+elemento.id};
-  }).filter(Boolean).sort((a,b)=>a.distancia-b.distancia);
-  const unicos=[];
-  for(const loja of encontrados){
-    if(!unicos.some(outra=>norm(outra.nome)===norm(loja.nome)&&distanciaKm(loja.lat,loja.lon,outra.lat,outra.lon)<.05))unicos.push(loja);
-  }
-  return unicos;
-}
-
-function distanciaKm(lat1,lon1,lat2,lon2){
-  const rad=graus=>graus*Math.PI/180;
-  const a=Math.sin(rad(lat2-lat1)/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(rad(lon2-lon1)/2)**2;
-  return 6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
-}
-
 function card(rid){
   if(cards.has(rid))return cards.get(rid);
   const titulo=el('h2'),foto=el('img',{className:'restaurant-photo'}),conta=el('span',{className:'muted'}),ul=el('ul'),rodape=el('div');
+  const nomeLoja=el('input',{className:'grow',placeholder:'Nome da unidade',maxLength:100,required:true});
+  nomeLoja.setAttribute('aria-label','Nome da loja física');
+  const enderecoLoja=el('input',{className:'grow',placeholder:'Endereço da unidade',maxLength:200,required:true});
+  enderecoLoja.setAttribute('aria-label','Endereço da loja física');
+  const listaLojas=el('div',{className:'locations'});
+  const formLojas=el('form',{onsubmit:async ev=>{
+    ev.preventDefault();
+    const nome=nomeLoja.value.trim(),endereco=enderecoLoja.value.trim(),rest=docs.get(rid);
+    if(!nome||!endereco||!rest)return;
+    const lojas=Array.isArray(rest.lojas)?rest.lojas:[];
+    if(lojas.some(loja=>norm(loja.nome)===norm(nome)&&norm(loja.endereco)===norm(endereco))){aviso('Essa unidade já está cadastrada.');return}
+    if(await salvar(rid,{...rest,lojas:[...lojas,{id:novoId(),nome,endereco}]})){nomeLoja.value='';enderecoLoja.value=''}
+  }},nomeLoja,enderecoLoja,el('button',{className:'main',textContent:'Adicionar unidade'}));
+  const gerenciarLojas=el('section',{className:'locations'},el('h3',{textContent:'Lojas físicas'}),el('p',{className:'muted',textContent:'Cadastre manualmente as unidades para selecioná-las ao anotar uma refeição.'}),formLojas,listaLojas);
   const nome=el('input',{className:'grow',id:'n-'+rid,placeholder:'Ex.: Combo Big Mac',maxLength:120,required:true});
   nome.setAttribute('aria-label','Prato ou lanche');
   const atendimento=el('select',{required:true},el('option',{value:'',textContent:'Como foi?',disabled:true,selected:true}),el('option',{value:'delivery',textContent:'Delivery'}),el('option',{value:'presencial',textContent:'Fui ao restaurante'}));
@@ -190,52 +171,27 @@ function card(rid){
     outroApp.required=atendimento.value==='delivery'&&aplicativo.value==='Outro';
   };
   aplicativo.onchange=atualizarAplicativo;
-  const buscar=el('button',{type:'button',textContent:'Buscar lojas próximas'});
-  const loja=el('select',{},el('option',{value:'',textContent:'Busque lojas para selecionar',disabled:true,selected:true}));
+  const loja=el('select',{},el('option',{value:'',textContent:'Cadastre unidades no restaurante',disabled:true,selected:true}));
   loja.setAttribute('aria-label','Loja física');
-  const statusLoja=el('p',{className:'location-status',role:'status',hidden:true});
-  const locaisEncontrados=[];
-  const campoPresencial=el('div',{className:'meal-options'});
-  campoPresencial.append(el('div',{className:'row'},buscar),loja,statusLoja,
-    el('p',{className:'muted location-note',textContent:'A busca usa sua localização (se permitir) e dados do OpenStreetMap num raio de até 50 km. A lista pode não incluir todas as lojas.'}));
+  const campoPresencial=el('label',{},el('span',{textContent:'Loja física'}),loja);
   campoApp.hidden=true;campoPresencial.hidden=true;
   atendimento.onchange=()=>{
     campoPresencial.hidden=atendimento.value!=='presencial';
     loja.required=atendimento.value==='presencial';
     atualizarAplicativo();
   };
-  buscar.onclick=()=>{
-    if(!navigator.geolocation){statusLoja.textContent='Este navegador não oferece localização. Confira as permissões e tente novamente.';statusLoja.hidden=false;return}
-    buscar.disabled=true;statusLoja.textContent='Buscando lojas próximas…';statusLoja.hidden=false;
-    navigator.geolocation.getCurrentPosition(async pos=>{
-      try{
-        const restaurante=docs.get(rid);
-        if(!restaurante)throw new Error('Esse restaurante não está mais disponível.');
-        const resultados=await buscarLojas(restaurante.nome,pos.coords.latitude,pos.coords.longitude);
-        locaisEncontrados.splice(0,locaisEncontrados.length,...resultados);
-        loja.replaceChildren(el('option',{value:'',textContent:resultados.length?'Selecione a loja':'Nenhuma loja encontrada; tente novamente mais tarde',disabled:true,selected:true}),
-          ...resultados.map((local,index)=>el('option',{value:String(index),textContent:`${local.nome}${local.endereco?' — '+local.endereco:''} (${local.distancia.toFixed(1)} km)`})));
-        loja.value='';
-        statusLoja.textContent=resultados.length?`${resultados.length} loja(s) encontrada(s).`:'Nenhuma loja encontrada no OpenStreetMap neste raio.';
-      }catch(e){statusLoja.textContent=e.message}
-      finally{buscar.disabled=false}
-    },()=>{
-      statusLoja.textContent='Não foi possível acessar sua localização. Permita o acesso no navegador e tente novamente.';
-      buscar.disabled=false;
-    },{enableHighAccuracy:false,timeout:15000,maximumAge:300000});
-  };
   const form=el('form',{onsubmit:async ev=>{
     ev.preventDefault();const prato=nome.value.trim();
       if(!prato||!atendimento.value)return;
       if(atendimento.value==='delivery'&&(!aplicativo.value||(aplicativo.value==='Outro'&&!outroApp.value.trim())))return;
-    const selectedLocation=atendimento.value==='presencial'?locaisEncontrados[Number(loja.value)]:null;
-    if(atendimento.value==='presencial'&&!selectedLocation){statusLoja.textContent='Busque e selecione a loja física onde foi.';statusLoja.hidden=false;return}
+    const rest=docs.get(rid),lojas=Array.isArray(rest?.lojas)?rest.lojas:[];
+    const selectedLocation=atendimento.value==='presencial'?lojas.find(item=>item.id===loja.value):null;
+    if(atendimento.value==='presencial'&&!selectedLocation){aviso(lojas.length?'Selecione a loja física onde foi.':'Cadastre uma loja física antes de anotar a refeição.');return}
     const registro={
       tipo:'item',rest:rid,nome:prato,comi:true,data:hoje(),nota:0,criado:Date.now(),
       atendimento:atendimento.value,
       ...(atendimento.value==='delivery'?{aplicativo:aplicativo.value==='Outro'?outroApp.value.trim():aplicativo.value}:{loja:{
-        nome:selectedLocation.nome,endereco:selectedLocation.endereco,
-        lat:selectedLocation.lat,lon:selectedLocation.lon,osmId:selectedLocation.id
+        id:selectedLocation.id,nome:selectedLocation.nome,endereco:selectedLocation.endereco
       }})
     };
     if(await salvar(novoId(),registro)){
@@ -243,8 +199,8 @@ function card(rid){
       atendimento.onchange();
     }
   }},nome,atendimento,el('div',{className:'meal-options'},campoApp,campoOutro,campoPresencial),el('button',{className:'main',textContent:'Anotar'}));
-  const sec=el('section',{id:'painel-'+rid,role:'tabpanel'},el('div',{className:'head'},el('div',{className:'restaurant-heading'},foto,titulo),conta,rodape),form,ul);
-  const c={sec,titulo,foto,conta,ul,rodape};cards.set(rid,c);return c;
+  const sec=el('section',{id:'painel-'+rid,role:'tabpanel'},el('div',{className:'head'},el('div',{className:'restaurant-heading'},foto,titulo),conta,rodape),gerenciarLojas,form,ul);
+  const c={sec,titulo,foto,conta,ul,rodape,listaLojas,loja,gerenciarLojas};cards.set(rid,c);return c;
 }
 
 function linha(id,i){
@@ -288,6 +244,19 @@ function render(){
     c.foto.hidden=!r.imagem;
     if(r.imagem){c.foto.src=r.imagem;c.foto.alt='Foto de '+r.nome}
     c.conta.textContent=`${meus.length} ${meus.length===1?'prato anotado':'pratos anotados'}`;
+    const lojas=Array.isArray(r.lojas)?r.lojas:[];
+    c.gerenciarLojas.hidden=false;
+    c.listaLojas.replaceChildren(...lojas.map(loja=>{
+      const excluirLoja=apagarBtn('loja-'+rid+'-'+loja.id,'Excluir unidade',async()=>{
+        const restaurante=docs.get(rid);
+        if(!restaurante)return;
+        const unidades=Array.isArray(restaurante.lojas)?restaurante.lojas:[];
+        await salvar(rid,{...restaurante,lojas:unidades.filter(item=>item.id!==loja.id)});
+      });
+      return el('div',{className:'location-entry'},el('span',{textContent:loja.nome+' — '+loja.endereco}),excluirLoja);
+    }));
+    c.loja.replaceChildren(el('option',{value:'',textContent:lojas.length?'Selecione a loja':'Cadastre unidades no restaurante',disabled:true,selected:true}),
+      ...lojas.map(loja=>el('option',{value:loja.id,textContent:`${loja.nome} — ${loja.endereco}`})));
     c.ul.replaceChildren(...mostra.map(([id,i])=>linha(id,i)));
     const excluir=apagarBtn(rid,'Excluir restaurante',async()=>{for(const [id] of meus)if(!await salvar(id,null))return;await salvar(rid,null)});
     excluir.classList.add('delete-rest');c.rodape.replaceChildren(excluir);
