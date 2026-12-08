@@ -151,6 +151,7 @@ function card(rid){
     if(await salvar(rid,{...rest,lojas:[...lojas,{id:novoId(),nome,endereco}]})){nomeLoja.value='';enderecoLoja.value=''}
   }},nomeLoja,enderecoLoja,el('button',{className:'main',textContent:'Adicionar unidade'}));
   const gerenciarLojas=el('section',{className:'locations'},el('h3',{textContent:'Lojas físicas'}),el('p',{className:'muted',textContent:'Cadastre manualmente as unidades para selecioná-las ao anotar uma refeição.'}),formLojas,listaLojas);
+  gerenciarLojas.hidden=true;
   const nome=el('input',{className:'grow',id:'n-'+rid,placeholder:'Ex.: Combo Big Mac',maxLength:120,required:true});
   nome.setAttribute('aria-label','Prato ou lanche');
   const atendimento=el('select',{required:true},el('option',{value:'',textContent:'Como foi?',disabled:true,selected:true}),el('option',{value:'delivery',textContent:'Delivery'}),el('option',{value:'presencial',textContent:'Fui ao restaurante'}));
@@ -177,6 +178,7 @@ function card(rid){
   campoApp.hidden=true;campoPresencial.hidden=true;
   atendimento.onchange=()=>{
     campoPresencial.hidden=atendimento.value!=='presencial';
+    gerenciarLojas.hidden=atendimento.value!=='presencial';
     loja.required=atendimento.value==='presencial';
     atualizarAplicativo();
   };
@@ -245,7 +247,6 @@ function render(){
     if(r.imagem){c.foto.src=r.imagem;c.foto.alt='Foto de '+r.nome}
     c.conta.textContent=`${meus.length} ${meus.length===1?'prato anotado':'pratos anotados'}`;
     const lojas=Array.isArray(r.lojas)?r.lojas:[];
-    c.gerenciarLojas.hidden=false;
     c.listaLojas.replaceChildren(...lojas.map(loja=>{
       const excluirLoja=apagarBtn('loja-'+rid+'-'+loja.id,'Excluir unidade',async()=>{
         const restaurante=docs.get(rid);
