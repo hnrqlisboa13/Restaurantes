@@ -18,21 +18,26 @@ input,select,button{font:inherit;color:inherit;border-radius:8px;border:1px soli
 button{cursor:pointer;font-weight:600}
 button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
 button.link{border:0;background:none;color:var(--muted);padding:4px 6px;font-size:13px;text-decoration:underline}
+.delete-rest{color:var(--accent)!important}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 form,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .grow{flex:1 1 180px}
 section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
 section input,section select{background:var(--bg)}
-header .row{justify-content:space-between}
 .head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
-progress{width:100%;height:6px;accent-color:var(--ok)}
+.photo-picker{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--surface);cursor:pointer}
+.photo-picker input{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+#nomeImagem{font-size:13px}
+#abas{display:flex;gap:8px;overflow-x:auto;padding:2px}
+#abas button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.restaurant-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.restaurant-photo{width:64px;height:64px;object-fit:cover;border-radius:10px;flex:none}
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
-li input[type=checkbox]{width:20px;height:20px;margin-top:2px;accent-color:var(--ok);flex:none}
 li div{flex:1;min-width:0;overflow-wrap:anywhere}
 li small{display:block;color:var(--muted)}
-li.done b{color:var(--ok)}li b{font-weight:600}
+li b{font-weight:600}
 li select{padding:3px 6px;font-size:13px}
 #msg{color:var(--accent);font-weight:600}
 </style>
@@ -44,29 +49,77 @@ li select{padding:3px 6px;font-size:13px}
 <p id="msg" role="status" hidden></p>
 <form id="novoRest">
   <input class="grow" id="nomeRest" placeholder="Nome do restaurante ou lanchonete" aria-label="Nome do restaurante" maxlength="80" required>
+  <label class="photo-picker">Adicionar imagem do restaurante<input id="imagemRest" type="file" accept="image/*" aria-label="Adicionar imagem do restaurante"></label>
+  <span id="nomeImagem" class="muted"></span>
   <button class="main" id="btnRest" disabled>Cadastrar</button>
 </form>
-<div class="row">
-  <input class="grow" id="busca" type="search" placeholder="Buscar restaurante ou comida" aria-label="Buscar">
-  <select id="filtro" aria-label="Filtrar"><option value="todos">Tudo</option><option value="comi">Já comi</option><option value="quero">Falta provar</option></select>
-</div>
+<div id="abas" role="tablist" aria-label="Restaurantes"></div>
+<input class="grow" id="busca" type="search" placeholder="Buscar comida neste restaurante" aria-label="Buscar comida neste restaurante">
 <div id="lista" style="display:flex;flex-direction:column;gap:14px"></div>
 </main>
-<script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import {collection,deleteDoc,doc,getFirestore,onSnapshot,setDoc} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+const firebaseConfig={
+  apiKey:"AIzaSyBCQjoY11Mn-M1qHWCIy7KgBkLQFRAtaks",
+  authDomain:"restaurantes-6a121.firebaseapp.com",
+  projectId:"restaurantes-6a121",
+  storageBucket:"restaurantes-6a121.firebasestorage.app",
+  messagingSenderId:"1077508710927",
+  appId:"1:1077508710927:web:19587bc079cab7e6e4b97a"
+};
+const db=getFirestore(initializeApp(firebaseConfig));
+const registros=collection(db,'sharedRecords');
+
 (()=>{
 const $=id=>document.getElementById(id);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
-let docs=new Map(), col=null, pronto=false, confirmar=null;
+let docs=new Map(), pronto=false, confirmar=null, restauranteAtivo=null, locais=new Map(), primeiraSincronizacao=true;
 const cards=new Map();
 const aviso=t=>{$('msg').textContent=t;$('msg').hidden=!t};
 const novoId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const hoje=()=>new Date().toLocaleDateString('pt-BR');
 const norm=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 
-function guardarLocal(){try{localStorage.setItem('diario',JSON.stringify([...docs]))}catch(e){aviso('Este navegador não deixou salvar. As anotações somem ao fechar a página.')}}
+try{const salvo=localStorage.getItem('diario');if(salvo)locais=new Map(JSON.parse(salvo))}
+catch(e){aviso('Não foi possível ler as anotações antigas deste navegador. Elas continuam armazenadas localmente.')}
+
 async function salvar(id,dado){
-  if(col){try{if(dado)await col.doc(id).set(dado);else await col.doc(id).delete();aviso('')}catch(e){aviso('Não foi possível salvar. Confira a internet e tente de novo.')}}
-  else{if(dado)docs.set(id,dado);else docs.delete(id);guardarLocal();render()}
+  const existia=docs.has(id),anterior=docs.get(id);
+  if(dado)docs.set(id,dado);else docs.delete(id);
+  render();
+  try{
+    if(dado)await setDoc(doc(registros,id),dado);else await deleteDoc(doc(registros,id));
+    aviso('');return true;
+  }catch(e){
+    if(existia)docs.set(id,anterior);else docs.delete(id);
+    render();aviso('Não foi possível sincronizar. Confira a internet, se o Firestore foi criado e se as regras foram publicadas.');
+    return false;
+  }
+}
+
+function prepararImagem(file){
+  return new Promise((resolve,reject)=>{
+    if(!file.type.startsWith('image/')){reject(new Error('Escolha um arquivo de imagem.'));return}
+    if(file.size>5*1024*1024){reject(new Error('A imagem deve ter no máximo 5 MB.'));return}
+    const url=URL.createObjectURL(file),img=new Image();
+    img.onload=()=>{
+      try{
+        const escala=Math.min(1,800/Math.max(img.naturalWidth,img.naturalHeight));
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(img.naturalWidth*escala));
+        canvas.height=Math.max(1,Math.round(img.naturalHeight*escala));
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+        const imagem=canvas.toDataURL('image/jpeg',.78);
+        if(imagem.length>750000)throw new Error('A imagem ficou grande demais. Escolha uma imagem menor.');
+        resolve(imagem);
+      }catch(e){reject(new Error('Não foi possível preparar essa imagem.'))}
+      finally{URL.revokeObjectURL(url)}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('Não foi possível abrir essa imagem.'))};
+    img.src=url;
+  });
 }
 
 function apagarBtn(chave,rotulo,acao){
@@ -77,32 +130,26 @@ function apagarBtn(chave,rotulo,acao){
 
 function card(rid){
   if(cards.has(rid))return cards.get(rid);
-  const titulo=el('h2'),conta=el('span',{className:'muted'}),barra=el('progress'),ul=el('ul'),rodape=el('div');
+  const titulo=el('h2'),foto=el('img',{className:'restaurant-photo'}),conta=el('span',{className:'muted'}),ul=el('ul'),rodape=el('div');
   const nome=el('input',{className:'grow',id:'n-'+rid,placeholder:'Ex.: Combo Big Mac',maxLength:120,required:true});
   nome.setAttribute('aria-label','Prato ou lanche');
-  const status=el('select',{id:'s-'+rid},el('option',{value:'comi',textContent:'Já comi'}),el('option',{value:'quero',textContent:'Quero provar'}));
-  status.setAttribute('aria-label','Situação');
-  const form=el('form',{onsubmit:ev=>{ev.preventDefault();const n=nome.value.trim();if(!n)return;
-    const comi=status.value==='comi';nome.value='';
-    salvar(novoId(),{tipo:'item',rest:rid,nome:n,comi,data:comi?hoje():'',nota:0,criado:Date.now()})}},
-    nome,status,el('button',{className:'main',textContent:'Anotar'}));
-  const sec=el('section',{},el('div',{className:'head'},titulo,conta),barra,form,ul,rodape);
-  const c={sec,titulo,conta,barra,ul,rodape};cards.set(rid,c);return c;
+  const form=el('form',{onsubmit:async ev=>{ev.preventDefault();const n=nome.value.trim();if(!n)return;
+    if(await salvar(novoId(),{tipo:'item',rest:rid,nome:n,comi:true,data:hoje(),nota:0,criado:Date.now()}))nome.value=''}},
+    nome,el('button',{className:'main',textContent:'Anotar'}));
+  const sec=el('section',{id:'painel-'+rid,role:'tabpanel'},el('div',{className:'head'},el('div',{className:'restaurant-heading'},foto,titulo),conta,rodape),form,ul);
+  const c={sec,titulo,foto,conta,ul,rodape};cards.set(rid,c);return c;
 }
 
 function linha(id,i){
-  const check=el('input',{type:'checkbox',checked:i.comi,onchange:()=>salvar(id,{...i,comi:check.checked,data:check.checked?hoje():'',nota:check.checked?i.nota:0})});
-  check.setAttribute('aria-label','Já comi '+i.nome);
-  const info=el('div',{},el('b',{textContent:i.nome}),el('small',{textContent:i.comi?'Comi'+(i.data?', anotado em '+i.data:''):'Falta provar'}));
+  const info=el('div',{},el('b',{textContent:i.nome}));
+  if(i.data)info.append(el('small',{textContent:i.data}));
   const extra=el('span',{className:'row'});
-  if(i.comi){
-    const nota=el('select',{onchange:()=>salvar(id,{...i,nota:+nota.value})},
-      ...[0,1,2,3,4,5].map(n=>el('option',{value:n,textContent:n?'★'.repeat(n):'Dar nota'})));
-    nota.value=i.nota||0;nota.setAttribute('aria-label','Nota para '+i.nome);extra.append(nota);
-  }
+  const nota=el('select',{onchange:()=>salvar(id,{...i,nota:+nota.value})},
+    ...[0,1,2,3,4,5].map(n=>el('option',{value:n,textContent:n?'★'.repeat(n):'Dar nota'})));
+  nota.value=i.nota||0;nota.setAttribute('aria-label','Nota para '+i.nome);extra.append(nota);
   extra.append(apagarBtn(id,'Excluir',()=>salvar(id,null)));
   info.append(extra);
-  return el('li',{className:i.comi?'done':''},check,info);
+  return el('li',{},info);
 }
 
 function render(){
@@ -111,53 +158,79 @@ function render(){
   const rests=todos.filter(([,d])=>d.tipo==='rest').sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
   const itens=todos.filter(([,d])=>d.tipo==='item').sort((a,b)=>a[1].criado-b[1].criado);
   const vivos=itens.filter(([,i])=>docs.has(i.rest));
-  const comidos=vivos.filter(([,i])=>i.comi).length;
-  $('placar').textContent=rests.length?`${comidos} ${comidos===1?'coisa provada':'coisas provadas'}, ${vivos.length-comidos} na fila, ${rests.length} ${rests.length===1?'restaurante':'restaurantes'}`:'Anote tudo o que já comeu e o que ainda quer provar.';
-  const q=norm($('busca').value.trim()),f=$('filtro').value,visiveis=[];
-  for(const [rid,r] of rests){
-    const meus=itens.filter(([,i])=>i.rest===rid);
-    const achouRest=norm(r.nome).includes(q);
-    const mostra=meus.filter(([,i])=>(f==='todos'||(f==='comi')===i.comi)&&(achouRest||norm(i.nome).includes(q)));
-    if(!mostra.length&&((q&&!achouRest)||f!=='todos'))continue;
-    const c=card(rid),n=meus.filter(([,i])=>i.comi).length;
+  $('placar').textContent=rests.length?`${vivos.length} ${vivos.length===1?'anotação':'anotações'}, ${rests.length} ${rests.length===1?'restaurante':'restaurantes'}`:'Cadastre um restaurante e anote os pratos que experimentou.';
+  const abas=$('abas'),q=norm($('busca').value.trim());
+  abas.replaceChildren(...rests.map(([rid,r])=>{
+    const tab=el('button',{
+      type:'button',role:'tab',id:'aba-'+rid,'aria-selected':String(rid===restauranteAtivo),textContent:r.nome,
+      onclick:()=>{restauranteAtivo=rid;$('busca').value='';render()}
+    });
+    tab.setAttribute('aria-controls','painel-'+rid);
+    return tab;
+  }));
+  if(!rests.some(([rid])=>rid===restauranteAtivo))restauranteAtivo=rests.length?rests[0][0]:null;
+  abas.querySelectorAll('[role=tab]').forEach((tab,k)=>tab.setAttribute('aria-selected',String(rests[k][0]===restauranteAtivo)));
+  const alvo=$('lista'),visiveis=[];
+  if(restauranteAtivo){
+    const [rid,r]=rests.find(([id])=>id===restauranteAtivo);
+    const meus=itens.filter(([,i])=>i.rest===rid),mostra=meus.filter(([,i])=>!q||norm(i.nome).includes(q));
+    const c=card(rid);
     c.titulo.textContent=r.nome;
-    c.conta.textContent=meus.length?`${n} de ${meus.length} provados`:'Nada anotado ainda';
-    c.barra.max=meus.length||1;c.barra.value=n;
+    c.foto.hidden=!r.imagem;
+    if(r.imagem){c.foto.src=r.imagem;c.foto.alt='Foto de '+r.nome}
+    c.conta.textContent=`${meus.length} ${meus.length===1?'prato anotado':'pratos anotados'}`;
     c.ul.replaceChildren(...mostra.map(([id,i])=>linha(id,i)));
-    c.rodape.replaceChildren(apagarBtn(rid,'Excluir restaurante',async()=>{for(const [id] of meus)await salvar(id,null);await salvar(rid,null)}));
+    const excluir=apagarBtn(rid,'Excluir restaurante',async()=>{for(const [id] of meus)if(!await salvar(id,null))return;await salvar(rid,null)});
+    excluir.classList.add('delete-rest');c.rodape.replaceChildren(excluir);
     visiveis.push(c.sec);
-  }
-  if(!visiveis.length)visiveis.push(el('p',{className:'muted',textContent:rests.length?'Nada encontrado com essa busca ou filtro.':'Comece cadastrando um restaurante, por exemplo McDonald\'s. Depois anote nele o que você já comeu, como o combo do Big Mac.'}));
-  const alvo=$('lista'),foco=document.activeElement;
-  // mantém os cartões no lugar para não perder o que está sendo digitado
-  [...alvo.children].forEach(n=>{if(!visiveis.includes(n))n.remove()});
-  visiveis.forEach((n,k)=>{if(alvo.children[k]!==n)alvo.insertBefore(n,alvo.children[k]||null)});
-  if(foco&&foco.isConnected&&foco!==document.activeElement)foco.focus();
+    if(!mostra.length)visiveis.push(el('p',{className:'muted',textContent:meus.length?'Nada encontrado para essa busca.':'Nenhum prato anotado ainda.'}));
+  }else visiveis.push(el('p',{className:'muted',textContent:'Comece cadastrando um restaurante, por exemplo McDonald\'s.'}));
+  alvo.replaceChildren(...visiveis);
 }
 
-$('novoRest').onsubmit=ev=>{ev.preventDefault();const n=$('nomeRest').value.trim();if(!n||!pronto)return;
+$('novoRest').onsubmit=async ev=>{ev.preventDefault();const n=$('nomeRest').value.trim();if(!n||!pronto)return;
   if([...docs.values()].some(d=>d.tipo==='rest'&&norm(d.nome)===norm(n))){aviso('Esse restaurante já está cadastrado.');return}
-  aviso('');$('nomeRest').value='';$('busca').value='';$('filtro').value='todos';
-  salvar(novoId(),{tipo:'rest',nome:n,criado:Date.now()})};
-$('busca').oninput=render;$('filtro').onchange=render;
+  let imagem='';
+  try{if($('imagemRest').files[0])imagem=await prepararImagem($('imagemRest').files[0])}
+  catch(e){aviso(e.message);return}
+  const id=novoId();restauranteAtivo=id;
+  if(await salvar(id,{tipo:'rest',nome:n,imagem,criado:Date.now()})){
+    $('nomeRest').value='';$('imagemRest').value='';$('nomeImagem').textContent='';$('busca').value='';
+  }};
+$('imagemRest').onchange=()=>{$('nomeImagem').textContent=$('imagemRest').files[0]?$('imagemRest').files[0].name:''};
+$('busca').oninput=render;
 
-function liberar(){pronto=true;$('btnRest').disabled=false;render()}
-function modoLocal(){
-  try{docs=new Map(JSON.parse(localStorage.getItem('diario'))||[])}catch(e){}
-  aviso('As anotações estão sendo salvas só neste navegador.');liberar();
-}
-(async()=>{
-  try{
-    const db=window.claude&&await window.claude.use('db');
-    const user=db&&await window.claude.use('user');
-    const uid=user&&await user.id();
-    if(!uid)return modoLocal();
-    col=db.collection('data/users/'+uid);
-    const espera=setTimeout(()=>aviso('Está demorando para carregar. Confira sua internet.'),10000);
-    col.onSnapshot(s=>{clearTimeout(espera);docs=new Map(s.docs.map(d=>[d.id,d.data()]));aviso('');liberar()},
-      ()=>{clearTimeout(espera);aviso('Não foi possível carregar suas anotações. Abra a página novamente.')});
-  }catch(e){col=null;modoLocal()}
-})();
+function liberar(){clearTimeout(conexaoTimer);pronto=true;$('btnRest').disabled=false;render()}
+let conexaoTimer=setTimeout(()=>{
+  if(pronto)return;
+  docs=new Map(locais);liberar();
+  aviso('Ainda não foi possível conectar ao Firestore. Confira se o banco foi criado e se as regras estão publicadas.');
+},12000);
+let migrando=false;
+onSnapshot(registros,async snapshot=>{
+  let erro='';
+  if(locais.size){
+    const idsRemotos=new Set(snapshot.docs.map(d=>d.id));
+    const pendentes=[...locais].filter(([id])=>!idsRemotos.has(id));
+    if(!pendentes.length){
+      try{localStorage.removeItem('diario');locais.clear()}
+      catch(e){erro='Os dados já foram sincronizados, mas não foi possível limpar a cópia local.'}
+    }else if(!migrando){
+      migrando=true;
+      try{await Promise.all(pendentes.map(([id,dado])=>setDoc(doc(registros,id),dado)));return}
+      catch(e){erro='Não foi possível importar todas as anotações deste navegador. Confira as regras do Firestore.'}
+      finally{migrando=false}
+    }
+  }
+  docs=new Map([...locais,...snapshot.docs.map(d=>[d.id,d.data()])]);
+  clearTimeout(conexaoTimer);
+  liberar();
+  if(erro)aviso(erro);else if(!migrando)aviso('');
+},error=>{
+  if(!pronto)docs=new Map(locais);
+  liberar();
+  aviso('Não foi possível conectar ao Firestore. Confira se o banco foi criado e se as regras estão publicadas.');
+});
 })();
 </script>
 

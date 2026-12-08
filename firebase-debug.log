@@ -1,0 +1,33 @@
+[debug] [2026-12-08T14:00:42.572Z] ----------------------------------------------------------------------
+[debug] [2026-12-08T14:00:42.581Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\hlisboa\AppData\Roaming\npm\node_modules\firebase-tools\lib\bin\firebase.js init
+[debug] [2026-12-08T14:00:42.581Z] CLI Version:   15.38.1
+[debug] [2026-12-08T14:00:42.581Z] Platform:      win32
+[debug] [2026-12-08T14:00:42.582Z] Node Version:  v26.13.1
+[debug] [2026-12-08T14:00:42.582Z] Detected Agent: unknown
+[debug] [2026-12-08T14:00:42.582Z] Time:          Tue Dec 08 2026 11:00:42 GMT-0300 (Horário Padrão de Brasília)
+[debug] [2026-12-08T14:00:42.582Z] ----------------------------------------------------------------------
+[debug] 
+[info] 
+     ######## #### ########  ######## ########     ###     ######  ########
+     ##        ##  ##     ## ##       ##     ##  ##   ##  ##       ##
+     ######    ##  ########  ######   ########  #########  ######  ######
+     ##        ##  ##    ##  ##       ##     ## ##     ##       ## ##
+     ##       #### ##     ## ######## ########  ##     ##  ######  ########
+
+You're about to initialize a Firebase project in this directory:
+
+  C:\Users\hlisboa\OneDrive - Smurfit Westrock\Documentos\Restaurantes
+
+[debug] [2026-12-08T14:02:46.880Z] ExitPromptError: User force closed the prompt with SIGINT
+    at Interface.sigint (C:\Users\hlisboa\AppData\Roaming\npm\node_modules\firebase-tools\node_modules\@inquirer\core\dist\commonjs\lib\create-prompt.js:101:37)
+    at Interface.emit (node:events:514:20)
+    at [_ttyWrite] [as _ttyWrite] (node:internal/readline/interface:1353:18)
+    at ReadStream.onkeypress (node:internal/readline/interface:292:20)
+    at ReadStream.emit (node:events:526:24)
+    at emitKeys (node:internal/readline/utils:371:14)
+    at emitKeys.next (<anonymous>)
+    at ReadStream.onData (node:internal/readline/emitKeypressEvents:64:36)
+    at ReadStream.emit (node:events:514:20)
+    at addChunk (node:internal/streams/readable:605:12)
+[error] 
+[error] Error: An unexpected error has occurred.
